@@ -10,6 +10,13 @@ namespace YTYG
     public partial class Form1 : Form
     {
         private TextBox autoRoomInput, roomInput,outletsInput, cordInput, boardInput, ironInput, garmentInput, seamsInput, furnitureInput;
+        private TextBox rotationInput;
+        private ComboBox seamSelect;
+        private TrackBar garmentScaleSlider;
+        private Label garmentScaleLabel;
+        private double appliedScale = 1;
+        private bool updatingScale;
+        private double garmentRotateX, garmentRotateY;
         private PictureBox sceneView;
         private Label resultLabel;
         private Garment currentGarment;
@@ -19,7 +26,7 @@ namespace YTYG
         private Iron currentIron;
         private List<Furniture> currentFurniture = new List<Furniture>();
         private float cameraYaw = -0.72f, cameraPitch = 0.62f, cameraZoom = 1.0f;
-        private Point lastMouse; private bool draggingCamera;
+        private Point lastMouse; private bool draggingCamera, draggingGarment;
 
         public Form1()
         {
@@ -27,9 +34,43 @@ namespace YTYG
             Width = 1250; Height = 820; MinimumSize = new Size(1000, 650);
             StartPosition = FormStartPosition.CenterScreen;
             BuildInterface();
-            sceneView.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { draggingCamera = true; lastMouse = e.Location; sceneView.Cursor = Cursors.SizeAll; } };
-            sceneView.MouseUp += (s, e) => { draggingCamera = false; sceneView.Cursor = Cursors.Default; };
-            sceneView.MouseMove += (s, e) => { if (draggingCamera) { cameraYaw += (e.X - lastMouse.X) * 0.012f; cameraPitch = Math.Max(0.18f, Math.Min(1.35f, cameraPitch + (e.Y - lastMouse.Y) * 0.009f)); lastMouse = e.Location; sceneView.Invalidate(); } };
+            sceneView.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left) { draggingCamera = true; lastMouse = e.Location; sceneView.Cursor = Cursors.SizeAll; }
+                if (e.Button == MouseButtons.Right)
+                {
+                    if (currentGarment == null) RunCheck();
+                    if (currentGarment != null && currentGarment.Points.Count > 0)
+                    {
+                        garmentRotateX = (currentGarment.Points.Min(p => p.Position.X) + currentGarment.Points.Max(p => p.Position.X)) / 2;
+                        garmentRotateY = (currentGarment.Points.Min(p => p.Position.Y) + currentGarment.Points.Max(p => p.Position.Y)) / 2;
+                        draggingGarment = true; lastMouse = e.Location; sceneView.Cursor = Cursors.Hand;
+                    }
+                }
+            };
+            sceneView.MouseUp += (s, e) =>
+            {
+                bool changed = draggingGarment;
+                draggingCamera = draggingGarment = false;
+                sceneView.Cursor = Cursors.Default;
+                if (changed) RunCurrentCheck();
+            };
+            sceneView.MouseMove += (s, e) =>
+            {
+                if (draggingGarment && currentGarment != null && currentGarment.Points.Count > 0)
+                {
+                    currentGarment.Rotate((e.X - lastMouse.X) * 0.6, garmentRotateX, garmentRotateY);
+                    lastMouse = e.Location;
+                    sceneView.Invalidate();
+                }
+                else if (draggingCamera)
+                {
+                    cameraYaw += (e.X - lastMouse.X) * 0.012f;
+                    cameraPitch = Math.Max(0.18f, Math.Min(1.35f, cameraPitch + (e.Y - lastMouse.Y) * 0.009f));
+                    lastMouse = e.Location;
+                    sceneView.Invalidate();
+                }
+            };
             sceneView.MouseWheel += (s, e) => { cameraZoom = Math.Max(0.55f, Math.Min(2.8f, cameraZoom * (e.Delta > 0 ? 1.1f : 0.91f))); sceneView.Invalidate(); };
         }
 
@@ -84,10 +125,22 @@ namespace YTYG
             AddInput(flow, "08  МЕБЕЛЬ  ·  имя: X,Y; X,Y; ...", out furnitureInput, "Шкаф: 0.5,3.5; 1.5,3.5; 1.5,4.5; 0.5,4.5", 52);
 
             flow.Controls.Add(new Label { Text = "Действия", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(31, 48, 69), AutoSize = true, Margin = new Padding(0, 10, 0, 7) });
+            var seamRow = new FlowLayoutPanel { AutoSize = true, Width = 440, WrapContents = false, Margin = new Padding(0, 0, 0, 5) };
+            seamRow.Controls.Add(new Label { Text = "Шов:", AutoSize = true, Margin = new Padding(2, 7, 5, 0) });
+            seamSelect = new ComboBox { Width = 345, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9.5f) };
+            foreach (string line in seamsInput.Lines.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var seam = Parts(line, ',');
+                if (seam.Length == 2) seamSelect.Items.Add(seam[0] + " - " + seam[1]);
+            }
+            if (seamSelect.Items.Count > 0) seamSelect.SelectedIndex = 0;
+            seamRow.Controls.Add(seamSelect);
+            flow.Controls.Add(seamRow);
+
             var buttons = new FlowLayoutPanel { AutoSize = true, Width = 440, WrapContents = true, Margin = new Padding(0, 0, 0, 12) };
             var check = MakeButton("Проверить сценарий", Color.FromArgb(36, 112, 190), Color.White, 420, 42);
             check.Click += (s,e) => RunCheck();
-            var fold = MakeButton("Согнуть по первому шву", Color.FromArgb(229, 236, 244), Color.FromArgb(45, 64, 86), 205, 36);
+            var fold = MakeButton("Согнуть выбранный шов", Color.FromArgb(229, 236, 244), Color.FromArgb(45, 64, 86), 205, 36);
             fold.Click += (s,e) => ChangeFold(true);
             var unfold = MakeButton("Разогнуть", Color.FromArgb(229, 236, 244), Color.FromArgb(45, 64, 86), 125, 36);
             unfold.Click += (s,e) => ChangeFold(false);
@@ -95,6 +148,23 @@ namespace YTYG
             flip.Click += (s,e) => { if (currentGarment == null) RunCheck(); if(currentGarment!=null) { currentGarment.TurnOver(); RunCurrentCheck(); } };
             buttons.Controls.AddRange(new Control[] { check, fold, unfold, flip });
             flow.Controls.Add(buttons);
+
+            var garmentTools = new Panel { Width = 440, Height = 145, BackColor = Color.White, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 12) };
+            garmentScaleLabel = new Label { Text = "Размер одежды: 100%", AutoSize = true, Location = new Point(10, 7), ForeColor = Color.FromArgb(82, 101, 123), Font = new Font("Segoe UI", 8.3f, FontStyle.Bold) };
+            garmentScaleSlider = new TrackBar { Minimum = 50, Maximum = 200, Value = 100, TickFrequency = 25, Width = 410, Height = 43, Location = new Point(4, 25) };
+            garmentScaleSlider.ValueChanged += (s, e) => SetGarmentScale();
+            garmentTools.Controls.Add(garmentScaleLabel);
+            garmentTools.Controls.Add(garmentScaleSlider);
+            garmentTools.Controls.Add(new Label { Text = "Поворот: угол,X,Y", AutoSize = true, Location = new Point(10, 83), ForeColor = Color.FromArgb(82, 101, 123), Font = new Font("Segoe UI", 8.3f, FontStyle.Bold) });
+            rotationInput = new TextBox { Text = "90,3,2.55", Width = 145, Location = new Point(10, 104), Font = new Font("Segoe UI", 9.5f) };
+            var rotate = MakeButton("Повернуть", Color.FromArgb(229, 236, 244), Color.FromArgb(45, 64, 86), 115, 32);
+            rotate.Location = new Point(165, 101);
+            rotate.Click += (s, e) => RotateGarment();
+            var mirror = MakeButton("Зеркало", Color.FromArgb(229, 236, 244), Color.FromArgb(45, 64, 86), 105, 32);
+            mirror.Location = new Point(290, 101);
+            mirror.Click += (s, e) => MirrorGarment();
+            garmentTools.Controls.AddRange(new Control[] { rotationInput, rotate, mirror });
+            flow.Controls.Add(garmentTools);
 
             resultLabel = new Label { AutoSize = true, MaximumSize = new Size(430, 0), Width = 430, BackColor = Color.White, ForeColor = Color.FromArgb(65, 81, 101), Padding = new Padding(14), Margin = new Padding(0, 2, 0, 16), Text = "Результат проверки появится здесь.\r\n\r\nНажмите «Проверить сценарий», чтобы оценить доступность глажки." };
             flow.Controls.Add(resultLabel);
@@ -105,7 +175,7 @@ namespace YTYG
             right.Controls.Add(canvasCard);
             var canvasHeader = new Panel { Dock = DockStyle.Top, Height = 48, BackColor = Color.White };
             canvasHeader.Controls.Add(new Label { Text = "3D-модель помещения", Font = new Font("Segoe UI", 14, FontStyle.Bold), ForeColor = Color.FromArgb(31, 48, 69), AutoSize = true, Location = new Point(8, 2) });
-            canvasHeader.Controls.Add(new Label { Text = "Перетаскивайте мышью для обзора · колесо для масштаба", Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(115, 130, 148), AutoSize = true, Location = new Point(10, 27) });
+            canvasHeader.Controls.Add(new Label { Text = "ЛКМ — камера · ПКМ — поворот одежды · колесо — масштаб", Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(115, 130, 148), AutoSize = true, Location = new Point(10, 27) });
             canvasCard.Controls.Add(canvasHeader);
             sceneView = new PictureBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 252, 254), Padding = new Padding(4) };
             sceneView.Paint += DrawScene;
@@ -163,8 +233,20 @@ namespace YTYG
             currentBoard=new IroningBoard(Number(b[0]),Number(b[1]),Number(b[2]),Number(b[3]),Number(b[4]),Number(b[5]));
             currentCord=new Cord(Number(cordInput.Text), outlets);
             currentIron=new Iron(Number(ironInput.Text));
+            bool wasTurnedOver = currentGarment != null && currentGarment.IsTurnedOver;
+            var foldedSeams = currentGarment == null ? new List<Seam>() : currentGarment.Seams.Where(s => s.IsFolded).ToList();
+            int selectedSeam = seamSelect.SelectedIndex;
             currentGarment=ReadGarment();
+            if (wasTurnedOver) currentGarment.TurnOver();
+            foreach (var seam in currentGarment.Seams)
+                if (foldedSeams.Any(old =>
+                    (old.FirstName.Equals(seam.FirstName, StringComparison.OrdinalIgnoreCase) && old.SecondName.Equals(seam.SecondName, StringComparison.OrdinalIgnoreCase)) ||
+                    (old.FirstName.Equals(seam.SecondName, StringComparison.OrdinalIgnoreCase) && old.SecondName.Equals(seam.FirstName, StringComparison.OrdinalIgnoreCase)))) seam.Fold();
+            seamSelect.Items.Clear();
+            foreach (var seam in currentGarment.Seams) seamSelect.Items.Add(seam.FirstName + " - " + seam.SecondName);
+            if (seamSelect.Items.Count > 0) seamSelect.SelectedIndex = Math.Max(0, Math.Min(selectedSeam, seamSelect.Items.Count - 1));
             currentFurniture=ReadFurniture();
+            ResetGarmentTools();
         }
 
         private Garment ReadGarment()
@@ -239,6 +321,11 @@ namespace YTYG
                 garmentInput.Text=string.Join("\r\n",r.Garment.Points.Select(p=>p.Name+","+F(p.Position.X)+","+F(p.Position.Y)+","+F(p.Position.Z)));
                 currentRoom=r.Room; currentCord=r.Cord; currentBoard=r.Board; currentIron=r.Iron;
                 currentGarment=r.Garment; currentFurniture=r.Furniture;
+                ResetGarmentTools();
+                int selectedSeam = seamSelect.SelectedIndex;
+                seamSelect.Items.Clear();
+                foreach (var seam in currentGarment.Seams) seamSelect.Items.Add(seam.FirstName + " - " + seam.SecondName);
+                if (seamSelect.Items.Count > 0) seamSelect.SelectedIndex = Math.Max(0, Math.Min(selectedSeam, seamSelect.Items.Count - 1));
                 RunCurrentCheck();
                 resultLabel.Text="ПОДОБРАНО АВТОМАТИЧЕСКИ\r\n"+r.Message+"\r\n"+resultLabel.Text;
             }
@@ -255,6 +342,7 @@ namespace YTYG
             if(currentGarment==null) return;
             try
             {
+                SaveGarmentCoordinates();
                 var sim=new IroningSimulation(currentRoom,currentCord,currentBoard,currentIron,currentGarment,currentFurniture);
                 var result=sim.Check();
                 resultLabel.Text=(result.CanIron?"МОЖНО ПОГЛАДИТЬ":"НЕЛЬЗЯ ПОГЛАДИТЬ")+"\r\n"+string.Join("\r\n",result.Messages);
@@ -263,13 +351,76 @@ namespace YTYG
             }
             catch(Exception ex) { resultLabel.Text="Ошибка проверки: "+ex.Message; }
         }
+        private void SaveGarmentCoordinates()
+        {
+            if (currentGarment == null || garmentInput == null) return;
+            garmentInput.Text = string.Join(Environment.NewLine, currentGarment.Points.Select(p =>
+                p.Name + "," + p.Position.X.ToString("0.############", CultureInfo.InvariantCulture) + "," +
+                p.Position.Y.ToString("0.############", CultureInfo.InvariantCulture) + "," +
+                p.Position.Z.ToString("0.############", CultureInfo.InvariantCulture)));
+        }
+
+        private void ResetGarmentTools()
+        {
+            appliedScale=1; updatingScale=true; garmentScaleSlider.Value=100; updatingScale=false;
+            garmentScaleLabel.Text="Размер одежды: 100%";
+            if(currentGarment.Points.Count>0)
+            {
+                var parts=Parts(rotationInput.Text, ',');
+                string angle=parts.Length==3?parts[0]:"90";
+                double x=(currentGarment.Points.Min(p=>p.Position.X)+currentGarment.Points.Max(p=>p.Position.X))/2;
+                double y=(currentGarment.Points.Min(p=>p.Position.Y)+currentGarment.Points.Max(p=>p.Position.Y))/2;
+                rotationInput.Text=angle+","+x.ToString("0.###",CultureInfo.InvariantCulture)+","+y.ToString("0.###",CultureInfo.InvariantCulture);
+            }
+        }
+
+        private void SetGarmentScale()
+        {
+            if(updatingScale) return;
+            int value=garmentScaleSlider.Value;
+            try
+            {
+                if(currentGarment==null) RunCheck();
+                if(currentGarment==null || currentGarment.Points.Count==0) return;
+                updatingScale=true; garmentScaleSlider.Value=value; updatingScale=false;
+                currentGarment.Scale(value/100.0/appliedScale);
+                appliedScale=value/100.0;
+                garmentScaleLabel.Text="Размер одежды: "+value+"%";
+                RunCurrentCheck();
+            }
+            catch(Exception ex) { resultLabel.Text="Ошибка размера: "+ex.Message; }
+        }
+
+        private void RotateGarment()
+        {
+            try
+            {
+                if(currentGarment==null) RunCheck();
+                if(currentGarment==null) return;
+                var a=Parts(rotationInput.Text, ',');
+                if(a.Length!=3) throw new FormatException("Формат: угол,X,Y.");
+                currentGarment.Rotate(Number(a[0]),Number(a[1]),Number(a[2]));
+                RunCurrentCheck();
+            }
+            catch(Exception ex) { resultLabel.Text="Ошибка поворота: "+ex.Message; }
+        }
+
+        private void MirrorGarment()
+        {
+            if(currentGarment==null) RunCheck();
+            if(currentGarment==null) return;
+            currentGarment.MirrorLeftToRight();
+            RunCurrentCheck();
+        }
+
         private void ChangeFold(bool fold)
         {
             try
             {
                 if(currentGarment==null) ReadScene();
-                if(currentGarment.Seams.Count==0) throw new InvalidOperationException("Сначала задайте хотя бы один шов.");
-                var seam=currentGarment.Seams[0];
+                int index=seamSelect.SelectedIndex;
+                if(index<0 || index>=currentGarment.Seams.Count) throw new InvalidOperationException("Выберите шов.");
+                var seam=currentGarment.Seams[index];
                 if(fold) currentGarment.FoldAlongSeam(seam); else currentGarment.UnfoldAlongSeam(seam);
                 RunCurrentCheck();
             }
@@ -369,9 +520,23 @@ namespace YTYG
             // РћРґРµР¶РґР° РєР°Рє РѕС‚РґРµР»СЊРЅР°СЏ 3D-РїРѕРІРµСЂС…РЅРѕСЃС‚СЊ.
             if (currentGarment != null && currentGarment.Points.Count >= 3)
             {
+                bool turnedOver = currentGarment.IsTurnedOver;
                 var garment = currentGarment.Points.Select(p => new Point3D(p.Position.X, p.Position.Y,
-                    p.Position.Z + (currentGarment.IsTurnedOver ? currentGarment.Thickness : 0))).ToList();
-                Fill3D(g, garment, cx, cy, scale, 0, Color.FromArgb(175, 62, 169, 137), Color.FromArgb(25, 115, 91), 2f);
+                    p.Position.Z + (turnedOver ? currentGarment.Thickness : 0))).ToList();
+                Fill3D(g, garment, cx, cy, scale, 0,
+                    turnedOver ? Color.FromArgb(190, 170, 125, 190) : Color.FromArgb(175, 62, 169, 137),
+                    turnedOver ? Color.FromArgb(75, 43, 91) : Color.FromArgb(25, 115, 91), 2f);
+                double labelX = currentGarment.Points.Average(p => p.Position.X);
+                double labelY = currentGarment.Points.Average(p => p.Position.Y);
+                double labelZ = currentGarment.Points.Average(p => p.Position.Z) + (turnedOver ? currentGarment.Thickness : 0);
+                PointF sideLabel = Project3D(new Point3D(labelX, labelY, labelZ), cx, cy, scale, 0);
+                string sideText = turnedOver ? "ИЗНАНКА" : "ЛИЦЕВАЯ";
+                using (var sideFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+                {
+                    SizeF labelSize = g.MeasureString(sideText, sideFont);
+                    using (var sideBrush = new SolidBrush(turnedOver ? Color.FromArgb(65, 38, 77) : Color.FromArgb(15, 77, 60)))
+                        g.DrawString(sideText, sideFont, sideBrush, sideLabel.X - labelSize.Width / 2, sideLabel.Y - labelSize.Height / 2);
+                }
                 foreach (var seam in currentGarment.Seams)
                 {
                     var a = currentGarment.Points.FirstOrDefault(p => p.Name.Equals(seam.FirstName, StringComparison.OrdinalIgnoreCase));
@@ -429,7 +594,7 @@ namespace YTYG
             using (var f = new Font("Segoe UI", 7, FontStyle.Bold)) g.DrawString("УТЮГ", f, Brushes.White, ironLabel.X - 13, ironLabel.Y - 4);
 
             using (var f = new Font("Segoe UI", 8.5f, FontStyle.Bold))
-                g.DrawString("3D-СЦЕНА  •  ЛКМ — вращение камеры  •  Колесо — масштаб", f, Brushes.SlateGray, 12, sceneView.Height - 25);
+                g.DrawString("ЛКМ — камера  •  ПКМ — поворот одежды  •  Колесо — масштаб", f, Brushes.SlateGray, 12, sceneView.Height - 25);
         }
     }
 }
