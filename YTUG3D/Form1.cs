@@ -9,7 +9,7 @@ namespace YTYG
 {
     public partial class Form1 : Form
     {
-        private TextBox roomInput, outletsInput, cordInput, boardInput, ironInput, garmentInput, seamsInput, furnitureInput;
+        private TextBox autoRoomInput, roomInput,outletsInput, cordInput, boardInput, ironInput, garmentInput, seamsInput, furnitureInput;
         private PictureBox sceneView;
         private Label resultLabel;
         private Garment currentGarment;
@@ -67,6 +67,12 @@ namespace YTYG
 
             flow.Controls.Add(new Label { Text = "Параметры помещения", Font = new Font("Segoe UI", 15, FontStyle.Bold), ForeColor = Color.FromArgb(31, 48, 69), AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
             flow.Controls.Add(new Label { Text = "Заполните исходные данные. Пример уже загружен — его можно сразу проверить.", Font = new Font("Segoe UI", 9), ForeColor = Color.FromArgb(105, 120, 139), AutoSize = true, MaximumSize = new Size(430, 0), Margin = new Padding(0, 0, 0, 12) });
+
+            AddInput(flow, "АВТО  ·  размер комнаты: ширина, длина (м)", out autoRoomInput, "6, 5", 28);
+            flow.Controls.Add(new Label { Text = "Для автоподбора нужны только размер комнаты, одежда (06), швы (07) и мебель (08). Доску, розетки, шнур и утюг программа подберёт сама и заполнит поля с 01 по 05.", Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(105, 120, 139), AutoSize = true, MaximumSize = new Size(430, 0), Margin = new Padding(0, 0, 0, 6) });
+            var auto = MakeButton("Подобрать всё автоматически", Color.FromArgb(46, 139, 87), Color.White, 420, 40);
+            auto.Click += (s, e) => RunAuto();
+            flow.Controls.Add(auto);
 
             AddInput(flow, "01  КОМНАТА  ·  углы X,Y по порядку", out roomInput, "0,0\r\n6,0\r\n6,5\r\n0,5", 68);
             AddInput(flow, "02  РОЗЕТКИ  ·  имя,X,Y,высота", out outletsInput, "Розетка 1,0.5,0.5,0.4\r\nРозетка 2,5.5,4.5,0.4", 54);
@@ -157,7 +163,12 @@ namespace YTYG
             currentBoard=new IroningBoard(Number(b[0]),Number(b[1]),Number(b[2]),Number(b[3]),Number(b[4]),Number(b[5]));
             currentCord=new Cord(Number(cordInput.Text), outlets);
             currentIron=new Iron(Number(ironInput.Text));
+            currentGarment=ReadGarment();
+            currentFurniture=ReadFurniture();
+        }
 
+        private Garment ReadGarment()
+        {
             var points=new List<GarmentPoint>();
             foreach(string line in garmentInput.Lines.Where(x=>!string.IsNullOrWhiteSpace(x)))
             {
@@ -174,8 +185,12 @@ namespace YTYG
                     throw new FormatException("Шов ссылается на неизвестную точку: "+line);
                 seams.Add(new Seam(a[0],a[1]));
             }
-            currentGarment=new Garment(points,seams);
-            currentFurniture=new List<Furniture>();
+            return new Garment(points,seams);
+        }
+
+        private List<Furniture> ReadFurniture()
+        {
+            var list=new List<Furniture>();
             foreach(string line in furnitureInput.Lines.Where(x=>!string.IsNullOrWhiteSpace(x)))
             {
                 int colon=line.IndexOf(':'); if(colon<=0) throw new FormatException("Мебель задаётся как имя: X,Y; X,Y; X,Y.");
@@ -186,8 +201,48 @@ namespace YTYG
                     return new Point2D(Number(xy[0]),Number(xy[1]));
                 }).ToList();
                 if(polygon.Count<3) throw new FormatException("У мебели должно быть минимум три угла.");
-                currentFurniture.Add(new Furniture(name,polygon));
+                list.Add(new Furniture(name,polygon));
             }
+            return list;
+        }
+
+        private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+        /// <summary>Автоподбор: от пользователя только размер комнаты, одежда, швы и мебель.</summary>
+        private void RunAuto()
+        {
+            try
+            {
+                var size=Parts(autoRoomInput.Text.Replace('x',',').Replace('х',',').Replace('×',','), ',');
+                if(size.Length!=2) throw new FormatException("Размер комнаты задаётся как ширина, длина.");
+                var garment=ReadGarment();
+                var input=new AutoLayoutInput
+                {
+                    RoomWidth=Number(size[0]), RoomLength=Number(size[1]),
+                    GarmentShape=garment.Points, Seams=garment.Seams, Furniture=ReadFurniture(),
+                };
+                Cursor=Cursors.WaitCursor;
+                var r=AutoLayout.Run(input);
+                Cursor=Cursors.Default;
+                if(!r.Success)
+                {
+                    resultLabel.ForeColor=Color.DarkRed;
+                    resultLabel.Text="АВТОПОДБОР НЕ УДАЛСЯ\r\n"+r.Message+(r.Check!=null?"\r\n"+string.Join("\r\n",r.Check.Messages):"");
+                    return;
+                }
+                // Показываем подобранные значения в полях, чтобы их можно было поправить руками.
+                roomInput.Text=string.Join("\r\n",r.Room.Corners.Select(p=>F(p.X)+","+F(p.Y)));
+                outletsInput.Text=string.Join("\r\n",r.Cord.Outlets.Select(o=>o.Name+","+F(o.Position.X)+","+F(o.Position.Y)+","+F(o.Position.Z)));
+                cordInput.Text=F(r.Cord.Length);
+                boardInput.Text=string.Join(",",new[]{r.Board.X,r.Board.Y,r.Board.Height,r.Board.Length,r.Board.Width,r.Board.Angle}.Select(F));
+                ironInput.Text=F(r.Iron.Length);
+                garmentInput.Text=string.Join("\r\n",r.Garment.Points.Select(p=>p.Name+","+F(p.Position.X)+","+F(p.Position.Y)+","+F(p.Position.Z)));
+                currentRoom=r.Room; currentCord=r.Cord; currentBoard=r.Board; currentIron=r.Iron;
+                currentGarment=r.Garment; currentFurniture=r.Furniture;
+                RunCurrentCheck();
+                resultLabel.Text="ПОДОБРАНО АВТОМАТИЧЕСКИ\r\n"+r.Message+"\r\n"+resultLabel.Text;
+            }
+            catch(Exception ex) { Cursor=Cursors.Default; resultLabel.ForeColor=Color.DarkRed; resultLabel.Text="Ошибка автоподбора: "+ex.Message; }
         }
 
         private void RunCheck()
@@ -349,11 +404,18 @@ namespace YTYG
                 using (var f = new Font("Segoe UI", 8, FontStyle.Bold)) g.DrawString(outlet.Name, f, Brushes.SaddleBrown, pt.X + 8, pt.Y - 14);
             }
             var boardCenter = currentBoard.PointAt(0, 0);
-            var nearestOutlet = currentCord.Outlets.OrderBy(o => o.Position.DistanceTo(boardCenter)).FirstOrDefault();
-            if (nearestOutlet != null)
+            // Гибкий шнур: кратчайший путь от розетки до утюга в обход мебели.
+            var cordPath = new CordRouter(currentRoom, currentFurniture).BestRoute(currentCord, boardCenter);
+            if (cordPath != null)
             {
-                using (var cable = new Pen(Color.FromArgb(219, 144, 56), 2f))
-                { cable.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash; g.DrawLine(cable, Project3D(nearestOutlet.Position, cx, cy, scale, 0), Project3D(boardCenter, cx, cy, scale, 0)); }
+                bool enough = cordPath.Length <= currentCord.Length + 1e-8;
+                var pts = cordPath.Points.Select(p => Project3D(p, cx, cy, scale, 0)).ToArray();
+                using (var cable = new Pen(enough ? Color.FromArgb(219, 144, 56) : Color.Crimson, 2.2f))
+                { cable.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash; if (pts.Length > 1) g.DrawLines(cable, pts); }
+                PointF mid = pts[pts.Length / 2];
+                using (var f = new Font("Segoe UI", 8, FontStyle.Bold))
+                using (var br = new SolidBrush(enough ? Color.SaddleBrown : Color.Crimson))
+                    g.DrawString($"шнур {cordPath.Length:0.00} из {currentCord.Length:0.00} м", f, br, mid.X + 6, mid.Y + 2);
             }
 
             // РЈС‚СЋРі вЂ” РѕР±СЉС‘РјРЅС‹Р№ РєРѕСЂРїСѓСЃ СЃ СЂСѓС‡РєРѕР№ РЅР° РїРѕРІРµСЂС…РЅРѕСЃС‚Рё РґРѕСЃРєРё.

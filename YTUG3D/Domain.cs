@@ -225,6 +225,22 @@ namespace YTYG
                 if(!Room.Contains(p.Position)) result.Messages.Add("Точка одежды "+p.Name+" находится вне комнаты.");
             if(result.Messages.Count>0) return result;
 
+            // Положения утюга на доске, до которых дотягивается шнур в обход мебели.
+            var router=new CordRouter(Room,Furniture);
+            var ironSpots=new List<Point3D>();
+            for(int ix=0;ix<=24;ix++)
+            for(int iy=0;iy<=12;iy++)
+            {
+                var basePoint=Board.PointAt((ix/24.0-0.5)*Board.Length,(iy/12.0-0.5)*Board.Width);
+                if(Furniture.Any(f=>f.Contains(basePoint))) continue;
+                if(router.CanReach(Cord,basePoint)) ironSpots.Add(basePoint);
+            }
+            if(ironSpots.Count==0)
+            {
+                result.Messages.Add("Шнур не дотягивается до доски даже в обход мебели.");
+                return result;
+            }
+
             foreach(var p in Garment.Points)
             {
                 if(Furniture.Any(f=>f.Contains(p.Position)))
@@ -234,19 +250,9 @@ namespace YTYG
                 }
                 for(int side=0;side<2;side++)
                 {
-                    bool reachable=false;
-                    // Утюг перемещается только по поверхности доски. Проверяем сетку положений.
-                    for(int ix=0;ix<=24 && !reachable;ix++)
-                    for(int iy=0;iy<=12 && !reachable;iy++)
-                    {
-                        double lx=(ix/24.0-0.5)*Board.Length;
-                        double ly=(iy/12.0-0.5)*Board.Width;
-                        var basePoint=Board.PointAt(lx,ly);
-                        if(Furniture.Any(f=>f.Contains(basePoint))) continue;
-                        if(!Cord.CanReach(basePoint)) continue;
-                        var target=new Point3D(p.Position.X,p.Position.Y,p.Position.Z+(side==1?Garment.Thickness:0));
-                        reachable=Iron.CanReach(basePoint,target);
-                    }
+                    // Утюг перемещается только по поверхности доски, по заранее найденным положениям.
+                    var target=new Point3D(p.Position.X,p.Position.Y,p.Position.Z+(side==1?Garment.Thickness:0));
+                    bool reachable=ironSpots.Any(s=>Iron.CanReach(s,target));
                     if(!reachable) result.Messages.Add("Точка "+p.Name+" недостижима с "+(side==0?"лицевой":"изнаночной")+" стороны.");
                 }
             }
