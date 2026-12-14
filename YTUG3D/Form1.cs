@@ -115,14 +115,17 @@ namespace YTYG
             auto.Click += (s, e) => RunAuto();
             flow.Controls.Add(auto);
 
-            AddInput(flow, "01  КОМНАТА  ·  углы X,Y по порядку", out roomInput, "0,0\r\n6,0\r\n6,5\r\n0,5", 68);
-            AddInput(flow, "02  РОЗЕТКИ  ·  имя,X,Y,высота", out outletsInput, "Розетка 1,0.5,0.5,0.4\r\nРозетка 2,5.5,4.5,0.4", 54);
-            AddInput(flow, "03  ДЛИНА ШНУРА  ·  метры", out cordInput, "4", 28);
-            AddInput(flow, "04  ГЛАДИЛЬНАЯ ДОСКА  ·  X,Y,H,L,W,угол", out boardInput, "3,2.5,0.8,2,0.6,0", 28);
-            AddInput(flow, "05  УТЮГ  ·  длина рабочей части", out ironInput, "1.2", 28);
-            AddInput(flow, "06  ОДЕЖДА  ·  имя,X,Y,Z", out garmentInput, "A,2.2,2.3,0.8\r\nB,3.8,2.3,0.8\r\nC,3.8,2.8,0.8\r\nD,2.2,2.8,0.8", 68);
+            AddInput(flow, "01  КОМНАТА  ·  углы X,Y по порядку, м", out roomInput, "0,0\r\n6,0\r\n6,5\r\n0,5", 68);
+            AddInput(flow, "02  РОЗЕТКИ  ·  имя, X, Y, высота, м", out outletsInput, "Розетка 1,0.5,0.5,0.4\r\nРозетка 2,5.5,4.5,0.4", 54);
+            AddInput(flow, "03  ДЛИНА ШНУРА  ·  м", out cordInput, "4", 28);
+            AddInput(flow, "04  ДОСКА  ·  X, Y, высота, длина, ширина (м), угол (°)", out boardInput, "3,2.5,0.8,2,0.6,0", 28);
+            AddInput(flow, "05  УТЮГ  ·  длина рабочей части, м", out ironInput, "1.2", 28);
+            AddInput(flow, "06  ОДЕЖДА  ·  имя, X, Y, Z, м", out garmentInput, "A,2.2,2.3,0.8\r\nB,3.8,2.3,0.8\r\nC,3.8,2.8,0.8\r\nD,2.2,2.8,0.8", 68);
+            var draw = MakeButton("Нарисовать одежду мышкой", Color.FromArgb(36, 112, 190), Color.White, 420, 36);
+            draw.Click += (s, e) => OpenGarmentEditor();
+            flow.Controls.Add(draw);
             AddInput(flow, "07  ШВЫ  ·  имя первой точки, второй", out seamsInput, "A,B\r\nB,C", 42);
-            AddInput(flow, "08  МЕБЕЛЬ  ·  имя: X,Y; X,Y; ...", out furnitureInput, "Шкаф: 0.5,3.5; 1.5,3.5; 1.5,4.5; 0.5,4.5", 52);
+            AddInput(flow, "08  МЕБЕЛЬ  ·  имя: X,Y; X,Y; ... (м)", out furnitureInput, "Шкаф: 0.5,3.5; 1.5,3.5; 1.5,4.5; 0.5,4.5", 52);
 
             flow.Controls.Add(new Label { Text = "Действия", Font = new Font("Segoe UI", 12, FontStyle.Bold), ForeColor = Color.FromArgb(31, 48, 69), AutoSize = true, Margin = new Padding(0, 10, 0, 7) });
             var seamRow = new FlowLayoutPanel { AutoSize = true, Width = 440, WrapContents = false, Margin = new Padding(0, 0, 0, 5) };
@@ -289,6 +292,9 @@ namespace YTYG
         }
 
         private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        /// <summary>Габариты по X и Y в метрах, например "1.60 × 0.50 м".</summary>
+        private static string SizeText(List<Point2D> pts) => pts.Count == 0 ? "" :
+            $"{pts.Max(p => p.X) - pts.Min(p => p.X):0.00} × {pts.Max(p => p.Y) - pts.Min(p => p.Y):0.00} м";
 
         /// <summary>Автоподбор: от пользователя только размер комнаты, одежда, швы и мебель.</summary>
         private void RunAuto()
@@ -330,6 +336,26 @@ namespace YTYG
                 resultLabel.Text="ПОДОБРАНО АВТОМАТИЧЕСКИ\r\n"+r.Message+"\r\n"+resultLabel.Text;
             }
             catch(Exception ex) { Cursor=Cursors.Default; resultLabel.ForeColor=Color.DarkRed; resultLabel.Text="Ошибка автоподбора: "+ex.Message; }
+        }
+
+        /// <summary>Открывает окно рисования и кладёт нарисованную одежду на центр доски.</summary>
+        private void OpenGarmentEditor()
+        {
+            Garment old = null;
+            try { old = ReadGarment(); } catch { }
+            using (var editor = new GarmentEditorForm(old?.Points, old?.Seams))
+            {
+                if (editor.ShowDialog(this) != DialogResult.OK) return;
+                var pts = editor.ResultPoints;
+                double cx = (pts.Min(p => p.Position.X) + pts.Max(p => p.Position.X)) / 2;
+                double cy = (pts.Min(p => p.Position.Y) + pts.Max(p => p.Position.Y)) / 2;
+                double bx = 3, by = 2.5, bz = 0.8;
+                var b = Parts(boardInput.Text, ',');
+                try { if (b.Length >= 3) { bx = Number(b[0]); by = Number(b[1]); bz = Number(b[2]); } } catch { }
+                garmentInput.Text = string.Join("\r\n", pts.Select(p => p.Name + "," + F(p.Position.X - cx + bx) + "," + F(p.Position.Y - cy + by) + "," + F(bz)));
+                seamsInput.Text = string.Join("\r\n", editor.ResultSeams.Select(s => s.FirstName + "," + s.SecondName));
+                RunCheck();
+            }
         }
 
         private void RunCheck()
@@ -480,6 +506,28 @@ namespace YTYG
                 for (double y = Math.Ceiling(minY); y <= maxY; y += 1)
                     g.DrawLine(grid, Project3D(new Point3D(minX, y, 0), cx, cy, scale, 0), Project3D(new Point3D(maxX, y, 0), cx, cy, scale, 0));
             }
+            // Метры: деления сетки вдоль осей и длина каждой стены.
+            using (var tick = new Font("Segoe UI", 7.5f))
+            {
+                for (double x = Math.Ceiling(minX); x <= maxX + 1e-9; x += 1)
+                {
+                    PointF p = Project3D(new Point3D(x, minY, 0), cx, cy, scale, 0);
+                    g.DrawString(F(x) + " м", tick, Brushes.SlateGray, p.X - 10, p.Y + 3);
+                }
+                for (double y = Math.Ceiling(minY) + 1; y <= maxY + 1e-9; y += 1)
+                {
+                    PointF p = Project3D(new Point3D(minX, y, 0), cx, cy, scale, 0);
+                    g.DrawString(F(y) + " м", tick, Brushes.SlateGray, p.X - 34, p.Y - 4);
+                }
+            }
+            using (var wallFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+            using (var wallBrush = new SolidBrush(Color.FromArgb(46, 80, 120)))
+                for (int i = 0; i < currentRoom.Corners.Count; i++)
+                {
+                    Point2D a = currentRoom.Corners[i], b = currentRoom.Corners[(i + 1) % currentRoom.Corners.Count];
+                    PointF m = Project3D(new Point3D((a.X + b.X) / 2, (a.Y + b.Y) / 2, wallH), cx, cy, scale, 0);
+                    g.DrawString($"{a.DistanceTo(b):0.00} м", wallFont, wallBrush, m.X - 18, m.Y - 16);
+                }
 
             // РЎС‚РµРЅС‹: РїРѕР»СѓРїСЂРѕР·СЂР°С‡РЅС‹Рµ Р±РѕРєРѕРІС‹Рµ РїР°РЅРµР»Рё.
             for (int i = 0; i < currentRoom.Corners.Count; i++)
@@ -503,7 +551,7 @@ namespace YTYG
                 }
                 PointF label = Project3D(high[0], cx, cy, scale, 0);
                 using (var f = new Font("Segoe UI", 8, FontStyle.Bold))
-                    g.DrawString(furniture.Name, f, Brushes.DarkSlateGray, label.X + 4, label.Y - 14);
+                    g.DrawString($"{furniture.Name} {SizeText(furniture.Polygon)}", f, Brushes.DarkSlateGray, label.X + 4, label.Y - 14);
             }
 
             // РќРѕР¶РєРё Рё РІРµСЂС…РЅСЏСЏ РїРѕРІРµСЂС…РЅРѕСЃС‚СЊ РіР»Р°РґРёР»СЊРЅРѕР№ РґРѕСЃРєРё.
@@ -577,10 +625,6 @@ namespace YTYG
                 var pts = cordPath.Points.Select(p => Project3D(p, cx, cy, scale, 0)).ToArray();
                 using (var cable = new Pen(enough ? Color.FromArgb(219, 144, 56) : Color.Crimson, 2.2f))
                 { cable.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash; if (pts.Length > 1) g.DrawLines(cable, pts); }
-                PointF mid = pts[pts.Length / 2];
-                using (var f = new Font("Segoe UI", 8, FontStyle.Bold))
-                using (var br = new SolidBrush(enough ? Color.SaddleBrown : Color.Crimson))
-                    g.DrawString($"шнур {cordPath.Length:0.00} из {currentCord.Length:0.00} м", f, br, mid.X + 6, mid.Y + 2);
             }
 
             // РЈС‚СЋРі вЂ” РѕР±СЉС‘РјРЅС‹Р№ РєРѕСЂРїСѓСЃ СЃ СЂСѓС‡РєРѕР№ РЅР° РїРѕРІРµСЂС…РЅРѕСЃС‚Рё РґРѕСЃРєРё.
@@ -593,8 +637,33 @@ namespace YTYG
             PointF ironLabel = Project3D(IronPoint(0, 0), cx, cy, scale, 0);
             using (var f = new Font("Segoe UI", 7, FontStyle.Bold)) g.DrawString("УТЮГ", f, Brushes.White, ironLabel.X - 13, ironLabel.Y - 4);
 
+            // Табличка с размерами в метрах.
+            var legend = new List<(string text, Color color)>
+            {
+                ("Комната " + SizeText(currentRoom.Corners), Color.FromArgb(46, 80, 120)),
+                ($"Доска {currentBoard.Length:0.00} × {currentBoard.Width:0.00} м, высота {currentBoard.Height:0.00} м", Color.FromArgb(39, 111, 174)),
+            };
+            if (currentGarment != null && currentGarment.Points.Count > 0)
+                legend.Add(("Одежда " + SizeText(currentGarment.Points.Select(p => (Point2D)p.Position).ToList()), Color.FromArgb(25, 115, 91)));
+            if (cordPath != null)
+                legend.Add(($"Шнур {cordPath.Length:0.00} из {currentCord.Length:0.00} м", cordPath.Length <= currentCord.Length + 1e-8 ? Color.SaddleBrown : Color.Crimson));
+            else
+                legend.Add(("Шнуру некуда пройти", Color.Crimson));
+            legend.Add(($"Утюг достаёт на {currentIron.Length:0.00} м", Color.FromArgb(28, 54, 83)));
+            legend.Add(("1 клетка пола = 1 м", Color.SlateGray));
             using (var f = new Font("Segoe UI", 8.5f, FontStyle.Bold))
-                g.DrawString("ЛКМ — камера  •  ПКМ — поворот одежды  •  Колесо — масштаб", f, Brushes.SlateGray, 12, sceneView.Height - 25);
+            {
+                float lh = 18, w = legend.Max(l => g.MeasureString(l.text, f).Width) + 20;
+                using (var bg = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
+                using (var border = new Pen(Color.FromArgb(210, 220, 232)))
+                { g.FillRectangle(bg, 10, 10, w, legend.Count * lh + 12); g.DrawRectangle(border, 10, 10, w, legend.Count * lh + 12); }
+                for (int i = 0; i < legend.Count; i++)
+                    using (var br = new SolidBrush(legend[i].color))
+                        g.DrawString(legend[i].text, f, br, 20, 16 + i * lh);
+            }
+
+            using (var f = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+                g.DrawString("ЛКМ: камера  •  ПКМ: поворот одежды  •  колесо: масштаб", f, Brushes.SlateGray, 12, sceneView.Height - 25);
         }
     }
 }
